@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Clock, MapPin, Zap, Check, X, Loader2, Info } from "lucide-react";
+import { Clock, MapPin, Zap, Check, X, Loader2, Info, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -57,18 +57,53 @@ export function OfferCard({
   onAccept,
   onDecline,
   busy = false,
+  fetchExplanation,
 }: {
   offer: Offer;
   onAccept: (offer: Offer) => void;
-  onDecline: (offer: Offer) => void;
+  /** `reason` is the driver's optional free-text feedback, empty string if they skipped it. */
+  onDecline: (offer: Offer, reason: string) => void;
   busy?: boolean;
+  /**
+   * Optional: fetches the AI-generated explanation for this offer. Left undefined-safe so the
+   * card still renders the existing rule-based rationale/reasons if this prop is not passed —
+   * the AI layer is additive, never a dependency of the core accept/decline flow.
+   */
+  fetchExplanation?: (offerId: string) => Promise<{ text: string; source: "ai" | "rule_based" } | null>;
 }) {
   // Seeded from the server's figure and ticked locally. The server's number is the truth; this is
   // only the animation between polls.
   const [left, setLeft] = useState(offer.secondsRemaining);
   const [total] = useState(Math.max(1, offer.secondsRemaining));
 
+  // AI explanation — additive to the rule-based rationale/reasons already written at issue time.
+  // Starts as the existing rule-based text (never a blank/loading state) and is quietly upgraded
+  // in place if a validated AI explanation comes back; on any failure it just stays as-is.
+  const [explanation, setExplanation] = useState<{ text: string; source: "ai" | "rule_based" } | null>(
+    offer.rationale || offer.reasons?.[0]
+      ? { text: offer.rationale || offer.reasons[0], source: "rule_based" }
+      : null
+  );
+
+  // Feedback-on-decline (stretch feature) — collapsed by default; "No thanks" reveals it rather
+  // than declining immediately, so leaving feedback is optional and never adds a required step.
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackText, setFeedbackText] = useState("");
+
   useEffect(() => setLeft(offer.secondsRemaining), [offer.secondsRemaining, offer._id]);
+
+  useEffect(() => {
+    if (!fetchExplanation || offer.secondsRemaining <= 0) return;
+    let cancelled = false;
+    fetchExplanation(offer._id).then((result) => {
+      if (!cancelled && result) setExplanation(result);
+    });
+    return () => {
+      cancelled = true;
+    };
+    // Only re-fetch when the offer itself changes, not on every re-render from the countdown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offer._id]);
 
   useEffect(() => {
     if (left <= 0) return;
@@ -172,12 +207,18 @@ export function OfferCard({
       </dl>
 
       {/* Why this one. Written at the moment the choice was made: the occupancy and the weights that
-          produced it are both gone by the time anyone asks, so it cannot be recomputed later. */}
-      {(offer.rationale || offer.reasons?.length > 0) && (
+          produced it are both gone by the time anyone asks, so it cannot be recomputed later. The
+          AI explanation, when available, replaces the plain rule-based line in place — it never
+          changes which offer this is, only how the same underlying facts are phrased. */}
+      {explanation && (
         <div className="mt-4 rounded-lg bg-canvas p-3">
           <p className="flex items-start gap-2 text-sm text-ink">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-ink-soft" aria-hidden />
-            <span>{offer.rationale || offer.reasons[0]}</span>
+            {explanation.source === "ai" ? (
+              <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+            ) : (
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-ink-soft" aria-hidden />
+            )}
+            <span>{explanation.text}</span>
           </p>
           {offer.reasons?.length > 1 && (
             <ul className="mt-2 space-y-1 pl-6 text-xs text-ink-soft">
@@ -212,10 +253,10 @@ export function OfferCard({
           {expired ? "Find me another time" : "Take this charger"}
         </button>
 
-        {!expired && (
+        {!expired && !feedbackOpen && (
           <button
             type="button"
-            onClick={() => onDecline(offer)}
+            onClick={() => setFeedbackOpen(true)}
             disabled={busy}
             className="btn-secondary min-h-[44px] disabled:opacity-60"
           >
@@ -224,6 +265,48 @@ export function OfferCard({
           </button>
         )}
       </div>
+
+      {/* Optional feedback on decline. Skippable — "Decline" with an empty box behaves exactly
+          like the old single-step decline. What is typed here is only ever used to extract a
+          small, validated hint (see extractDeclineFeedback.ts) for transparency; it cannot change
+          which charger or time you are offered next — the scheduler decides that. */}
+      {feedbackOpen && !expired && (
+        <div className="mt-3 rounded-lg border border-line bg-canvas p-3">
+          <label htmlFor={`decline-reason-${offer._id}`} className="text-xs font-medium text-ink-soft">
+            Optional — tell us why, and we&apos;ll factor it in
+          </label>
+          <textarea
+            id={`decline-reason-${offer._id}`}
+            value={feedbackText}
+            onChange={(e) => setFeedbackText(e.target.value.slice(0, 200))}
+            maxLength={200}
+            rows={2}
+            placeholder="e.g. too far, or I need something cheaper"
+            className="mt-1 w-full rounded-md border border-line bg-surface p-2 text-sm text-ink outline-none focus:border-primary"
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setFeedbackOpen(false);
+                setFeedbackText("");
+              }}
+              disabled={busy}
+              className="min-h-[36px] rounded-md px-3 text-sm text-ink-soft hover:bg-line/40"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => onDecline(offer, feedbackText.trim())}
+              disabled={busy}
+              className="btn-secondary min-h-[36px] px-3 text-sm disabled:opacity-60"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
 
       {expired && (
         <p className="mt-3 text-xs text-ink-soft">

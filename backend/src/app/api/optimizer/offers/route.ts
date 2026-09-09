@@ -134,6 +134,22 @@ export async function PATCH(req: Request) {
       reason,
     });
 
+    // Best-effort only. The decline above has already succeeded and its capacity has already
+    // been released — nothing past this point may fail the request. If the driver wrote a
+    // reason, extract a structured hint from it for transparency (see
+    // extractDeclineFeedback.ts). Awaited (bounded by the AI service's own ~6s timeout) rather
+    // than fire-and-forget, since a serverless deployment can freeze the function as soon as the
+    // response is sent and would otherwise silently drop this before it completes. Any failure —
+    // provider down, rate limited, malformed output — is swallowed here; the decline already
+    // succeeded regardless.
+    if (reason && reason.trim().length >= 4) {
+      const requestId = (offer as unknown as { requestId: unknown }).requestId;
+      if (requestId) {
+        const { extractDeclineFeedback } = await import("@/services/ai/extractDeclineFeedback");
+        await extractDeclineFeedback(String(requestId), reason, auth.id).catch(() => undefined);
+      }
+    }
+
     return json({ offer: serialize(offer) });
   } catch (err) {
     return errorResponse(err, "Failed to decline the offer", ERRORS);

@@ -176,6 +176,22 @@ const ReservationRequestSchema = new Schema(
     fulfilledBookingId: { type: Schema.Types.ObjectId, ref: "Booking", default: null },
     fulfilledAt: { type: Date, default: null },
 
+    /**
+     * AI-extracted hint from the free-text reason a driver optionally gives when declining an
+     * offer (see services/ai/extractDeclineFeedback.ts). Transparency only — this is never read
+     * by the scoring engine (scoring.ts) or the scheduler; reoptimization after a decline already
+     * happens through the existing recommendation.rejected event pipeline, untouched by this
+     * field. Overwritten on each new decline, so it reflects the most recent reason only.
+     */
+    declineFeedback: {
+      rawText: { type: String },
+      factor: { type: String },
+      direction: { type: String },
+      summary: { type: String },
+      model: { type: String },
+      extractedAt: { type: Date },
+    },
+
     /* ------------------------------------------------------------------ scoring */
 
     /**

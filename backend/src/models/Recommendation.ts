@@ -77,6 +77,23 @@ const RecommendationSchema = new Schema(
     bookingId: { type: Schema.Types.ObjectId, ref: "Booking", default: null },
     /** Set when a newer offer replaced this one, so the chain is followable. */
     supersededById: { type: Schema.Types.ObjectId, ref: "Recommendation", default: null },
+
+    /**
+     * The AI-generated, plain-language explanation of this offer (see
+     * services/ai/explainRecommendation.ts). Cached here rather than regenerated on every page
+     * load, because the facts behind an offer never change after it is issued — the same reason
+     * `reasons`/`rationale` above are written once at issue time rather than recomputed.
+     *
+     * `status: "failed"` is recorded (not just "absent") so a repeated request for the same
+     * offer does not keep re-attempting a call that already failed once for this offer within
+     * this process — the frontend simply falls back to `rationale`/`reasons` as it always did.
+     */
+    aiExplanation: {
+      text: { type: String, default: null },
+      status: { type: String, enum: ["ready", "failed"], default: undefined },
+      model: { type: String },
+      generatedAt: { type: Date },
+    },
   },
   { timestamps: true }
 );

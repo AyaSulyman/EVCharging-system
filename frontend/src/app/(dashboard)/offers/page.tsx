@@ -76,16 +76,37 @@ export default function OffersPage() {
     await load();
   }
 
-  async function decline(offer: Offer) {
+  async function decline(offer: Offer, reason: string) {
     setBusyId(offer._id);
     const res = await call("/api/optimizer/offers", {
       method: "PATCH",
-      body: JSON.stringify({ recommendationId: offer._id }),
+      // `reason` is optional free-text feedback (see OfferCard's decline panel). It is validated
+      // and length-capped server-side (answerRecommendationSchema) before anything happens with
+      // it — this page never trusts what the driver typed beyond passing it through.
+      body: JSON.stringify(reason ? { recommendationId: offer._id, reason } : { recommendationId: offer._id }),
     });
     setBusyId(null);
     if (res.ok) toast("Declined — that charger is free again", "info");
     await load();
   }
+
+  // Fetches the AI-generated explanation for one offer. Any non-OK response, network failure, or
+  // unexpected shape resolves to null — OfferCard already shows the rule-based text by default,
+  // so a failure here is invisible to the driver rather than an error state.
+  const fetchExplanation = useCallback(
+    async (offerId: string) => {
+      try {
+        const res = await call(`/api/optimizer/offers/${offerId}/explain`);
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        if (!data?.text) return null;
+        return { text: data.text as string, source: (data.source as "ai" | "rule_based") ?? "rule_based" };
+      } catch {
+        return null;
+      }
+    },
+    [call]
+  );
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8">
@@ -128,6 +149,7 @@ export default function OffersPage() {
               busy={busyId === offer._id}
               onAccept={accept}
               onDecline={decline}
+              fetchExplanation={fetchExplanation}
             />
           ))}
         </div>
